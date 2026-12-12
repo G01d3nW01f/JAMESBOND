@@ -41,3 +41,342 @@ show_help() {
       goldfinger     DNS / HTTP / Web Fingerprinting / URLs                                             
       murderlicense  Nuclei Vulnerability Scan                                                          
                                                                                                         
+      jamesbond help                                                                                    
+                                                                                                        
+    Options:                                                                                            
+                                                                                                        
+      Each mode runs independently.                                                                     
+      Previous stage results are required.                                                              
+      No broad port scanning is performed.                                                              
+                                                                                                        
+EOF                                                                                                     
+}                                                                                                       
+                                                                                                        
+if [[ "$MODE" == "help" || "$MODE" == "-h" ]]; then                                                     
+    show_help                                                                                           
+    exit 0                                                                                              
+fi                                                                                                      
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Validation                                                                                            
+# ------------------------------------------------------------                                          
+                                                                                                        
+if [[ ! "$MODE" =~ ^(goldeneye|goldfinger|murderlicense)$ ]]; then                                      
+    show_help                                                                                           
+    exit 1                                                                                              
+fi                                                                                                      
+                                                                                                        
+if [[ -z "$DOMAIN" ]]; then                                                                             
+    echo "[ERROR] Domain is required."                                                                  
+    show_help                                                                                           
+    exit 1                                                                                              
+fi                                                                                                      
+                                                                                                        
+if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] ||                                                             
+   [[ "$DOMAIN" == .* ]] ||                                                                             
+   [[ "$DOMAIN" == *..* ]] ||                                                                           
+   [[ "$DOMAIN" == *- ]] ||                                                                             
+   [[ "$DOMAIN" == -* ]]; then                                                                          
+    echo "[ERROR] Invalid domain."                                                                      
+    exit 1                                                                                              
+fi                                                                                                      
+                                                                                                        
+if ! command -v osmedeus >/dev/null 2>&1; then                                                          
+    echo "[ERROR] Osmedeus not found."                                                                  
+    exit 1                                                                                              
+fi                                                                                                      
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Paths                                                                                                 
+# ------------------------------------------------------------                                          
+                                                                                                        
+BASE_DIR="$(pwd)"                                                                                       
+RESULT_ROOT="$BASE_DIR/results/$DOMAIN"                                                                 
+                                                                                                        
+WORKSPACES_DIR="${OSM_WORKSPACES_DIR:-$HOME/workspaces-osmedeus}"                                       
+WORKSPACE="$WORKSPACES_DIR/$DOMAIN"                                                                     
+                                                                                                        
+mkdir -p "$RESULT_ROOT"                                                                                 
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Run ID management                                                                                     
+# ------------------------------------------------------------                                          
+                                                                                                        
+CURRENT_RUN="$RESULT_ROOT/.current-run"                                                                 
+                                                                                                        
+if [[ "$MODE" == "goldeneye" ]]; then                                                                   
+                                                                                                        
+    RUN_ID="$(date +%Y%m%d_%H%M%S)"                                                                     
+                                                                                                        
+    echo "$RUN_ID" > "$CURRENT_RUN"                                                                     
+                                                                                                        
+else                                                                                                    
+                                                                                                        
+    if [[ ! -s "$CURRENT_RUN" ]]; then                                                                  
+        echo "[ERROR] No previous Recon run."                                                           
+        echo "Run: jamesbond goldeneye $DOMAIN"                                                         
+        exit 1                                                                                          
+    fi                                                                                                  
+                                                                                                        
+    RUN_ID="$(cat "$CURRENT_RUN")"                                                                      
+                                                                                                        
+    if [[ ! "$RUN_ID" =~ ^[0-9]{8}_[0-9]{6}$ ]]; then                                                   
+        echo "[ERROR] Invalid run ID."                                                                  
+        exit 1                                                                                          
+    fi                                                                                                  
+                                                                                                        
+fi                                                                                                      
+                                                                                                        
+OUT="$RESULT_ROOT/$RUN_ID"                                                                              
+                                                                                                        
+mkdir -p "$OUT"                                                                                         
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Logging                                                                                               
+# ------------------------------------------------------------                                          
+                                                                                                        
+LOG="$OUT/00_execution.log"                                                                             
+                                                                                                        
+log() {                                                                                                 
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" |                                                          
+        tee -a "$LOG"                                                                                   
+}                                                                                                       
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Osmedeus module runner                                                                                
+# ------------------------------------------------------------                                          
+                                                                                                        
+run_module() {                                                                                          
+                                                                                                        
+    local MODULE="$1"                                                                                   
+                                                                                                        
+    log "Starting module: $MODULE"                                                                      
+                                                                                                        
+    if osmedeus run -m "$MODULE" -t "$DOMAIN" \                                                         
+        2>&1 | tee -a "$LOG" "$OUT/${MODULE}.log"; then                                                 
+                                                                                                        
+        log "Completed module: $MODULE"                                                                 
+                                                                                                        
+    else                                                                                                
+                                                                                                        
+        local RC=$?                                                                                     
+                                                                                                        
+        log "ERROR: Module $MODULE failed (exit $RC)"                                                   
+                                                                                                        
+        return "$RC"                                                                                    
+                                                                                                        
+    fi                                                                                                  
+}                                                                                                       
+                                                                                                        
+# ------------------------------------------------------------                                          
+# File helpers                                                                                          
+# ------------------------------------------------------------                                          
+                                                                                                        
+copy_result() {                                                                                         
+                                                                                                        
+    local SOURCE="$1"                                                                                   
+    local DEST="$2"                                                                                     
+                                                                                                        
+    if [[ -f "$SOURCE" ]]; then                                                                         
+        cp "$SOURCE" "$DEST"                                                                            
+        log "Saved: $DEST"                                                                              
+    else                                                                                                
+        log "WARNING: Result not found: $SOURCE"                                                        
+    fi                                                                                                  
+}                                                                                                       
+                                                                                                        
+require_result() {                                                                                      
+                                                                                                        
+    local FILE="$1"                                                                                     
+                                                                                                        
+    if [[ ! -s "$FILE" ]]; then                                                                         
+        log "ERROR: Required result missing or empty: $FILE"                                            
+        return 1                                                                                        
+    fi                                                                                                  
+}                                                                                                       
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Banner                                                                                                
+# ------------------------------------------------------------                                          
+                                                                                                        
+echo ""                                                                                                 
+echo "=========================================="                                                       
+echo "             JAMESBOND v$VERSION"                                                                 
+echo "=========================================="                                                       
+echo "Target : $DOMAIN"                                                                                 
+echo "Mode   : $MODE"                                                                                   
+echo "Output : $OUT"                                                                                    
+echo "=========================================="                                                       
+echo ""                                                                                                 
+                                                                                                        
+# ------------------------------------------------------------                                          
+# GOLDENEYE : RECON                                                                                     
+# ------------------------------------------------------------                                          
+                                                                                                        
+if [[ "$MODE" == "goldeneye" ]]; then                                                                   
+                                                                                                        
+    mkdir -p "$OUT/01_recon"                                                                            
+                                                                                                        
+    log "GOLDENEYE - Starting Recon"                                                                    
+                                                                                                        
+    run_module "enum-subdomain" || exit $?                                                              
+                                                                                                        
+    SUBDOMAIN_FILE="$WORKSPACE/subdomain/subdomain-$DOMAIN.txt"                                         
+                                                                                                        
+    require_result "$SUBDOMAIN_FILE" || exit 1                                                          
+                                                                                                        
+    copy_result \                                                                                       
+        "$SUBDOMAIN_FILE" \                                                                             
+        "$OUT/01_recon/subdomains.txt"                                                                  
+                                                                                                        
+    {                                                                                                   
+        echo "JAMESBOND - GOLDENEYE"                                                                    
+        echo "Target: $DOMAIN"                                                                          
+        echo "Date: $(date)"                                                                            
+        echo "Subdomains: $(wc -l < "$SUBDOMAIN_FILE")"                                                 
+        echo "Status: COMPLETED"                                                                        
+    } > "$OUT/01_recon/summary.txt"                                                                     
+                                                                                                        
+    log "GOLDENEYE completed."                                                                          
+                                                                                                        
+fi                                                                                                      
+                                                                                                        
+# ------------------------------------------------------------                                          
+# GOLDFINGER : WEB                                                                                      
+# ------------------------------------------------------------                                          
+                                                                                                        
+if [[ "$MODE" == "goldfinger" ]]; then                                                                  
+                                                                                                        
+    mkdir -p "$OUT/02_web"                                                                              
+                                                                                                        
+    log "GOLDFINGER - Starting Web Analysis"                                                            
+                                                                                                        
+    require_result \                                                                                    
+        "$WORKSPACE/subdomain/subdomain-$DOMAIN.txt" || exit 1                                          
+                                                                                                        
+    run_module "probe-dns" || exit $?                                                                   
+                                                                                                        
+    run_module "recon-http-fp" || exit $?                                                               
+                                                                                                        
+    run_module "recon-spider" || exit $?                                                                
+                                                                                                        
+    copy_result \                                                                                       
+        "$WORKSPACE/probing/dns-$DOMAIN.txt" \                                                          
+        "$OUT/02_web/dns.txt"                                                                           
+                                                                                                        
+    copy_result \                                                                                       
+        "$WORKSPACE/probing/http-$DOMAIN.txt" \                                                         
+        "$OUT/02_web/live_hosts.txt"                                                                    
+                                                                                                        
+    copy_result \                                                                                       
+        "$WORKSPACE/fingerprint/http-interesting-$DOMAIN.txt" \                                         
+        "$OUT/02_web/web_hosts.txt"                                                                     
+                                                                                                        
+    copy_result \                                                                                       
+        "$WORKSPACE/fingerprint/http-interesting-filtered-$DOMAIN.md" \                                 
+        "$OUT/02_web/web_fingerprint.md"                                                                
+                                                                                                        
+    copy_result \                                                                                       
+        "$WORKSPACE/links/links-$DOMAIN.txt" \                                                          
+        "$OUT/02_web/urls.txt"                                                                          
+                                                                                                        
+    require_result \                                                                                    
+        "$WORKSPACE/probing/http-$DOMAIN.txt" || exit 1                                                 
+                                                                                                        
+    {                                                                                                   
+        echo "JAMESBOND - GOLDFINGER"                                                                   
+        echo "Target: $DOMAIN"                                                                          
+        echo "Date: $(date)"                                                                            
+        echo "Live HTTP hosts: $(wc -l < "$WORKSPACE/probing/http-$DOMAIN.txt")"                        
+        echo "Status: COMPLETED"                                                                        
+    } > "$OUT/02_web/summary.txt"                                                                       
+                                                                                                        
+    log "GOLDFINGER completed."                                                                         
+                                                                                                        
+fi                                                                                                      
+                                                                                                        
+# ------------------------------------------------------------                                          
+# MURDERLICENSE : VULNERABILITY SCAN                                                                    
+# ------------------------------------------------------------                                          
+                                                                                                        
+if [[ "$MODE" == "murderlicense" ]]; then                                                               
+                                                                                                        
+    mkdir -p "$OUT/03_vuln"                                                                             
+                                                                                                        
+    log "MURDERLICENSE - Starting Vulnerability Scan"                                                   
+                                                                                                        
+    HTTP_FILE="$WORKSPACE/probing/http-$DOMAIN.txt"                                                     
+                                                                                                        
+    require_result "$HTTP_FILE" || {                                                                    
+        echo "Run goldfinger first."                                                                    
+        exit 1                                                                                          
+    }                                                                                                   
+                                                                                                        
+    run_module "scan-vuln" || exit $?                                                                   
+                                                                                                        
+    RAW_VULN="$WORKSPACE/vulnscan/nuclei-jsonl-$DOMAIN.txt"                                             
+                                                                                                        
+    CLEAN_VULN="$WORKSPACE/vulnscan/clean-jsonl-$DOMAIN.txt"                                            
+                                                                                                        
+    MARKDOWN_REPORT="$WORKSPACE/vulnscan/nuclei-overview-report-$DOMAIN.md"                             
+                                                                                                        
+    copy_result \                                                                                       
+        "$RAW_VULN" \                                                                                   
+        "$OUT/03_vuln/vulnerabilities.jsonl"                                                            
+                                                                                                        
+    copy_result \                                                                                       
+        "$CLEAN_VULN" \                                                                                 
+        "$OUT/03_vuln/vulnerabilities-clean.jsonl"                                                      
+                                                                                                        
+    copy_result \                                                                                       
+        "$MARKDOWN_REPORT" \                                                                            
+        "$OUT/03_vuln/vulnerability-report.md"                                                          
+                                                                                                        
+    if [[ -s "$CLEAN_VULN" ]] && command -v jq >/dev/null 2>&1; then                                    
+                                                                                                        
+        jq -r '                                                                                         
+          [                                                                                             
+            (.["info.severity"] // .info.severity // "unknown"),                                        
+            (.["info.name"] // .info.name // .["template-id"] // "unknown"),                            
+            (.["matched-at"] // "")                                                                     
+          ] | @tsv                                                                                      
+        ' "$CLEAN_VULN" > "$OUT/03_vuln/vulnerabilities.txt"                                            
+                                                                                                        
+    else                                                                                                
+                                                                                                        
+        echo "No findings or result file unavailable." \                                                
+            > "$OUT/03_vuln/vulnerabilities.txt"                                                        
+                                                                                                        
+    fi                                                                                                  
+                                                                                                        
+    {                                                                                                   
+        echo "JAMESBOND - MURDERLICENSE"                                                                
+        echo "Target: $DOMAIN"                                                                          
+        echo "Date: $(date)"                                                                            
+        echo "Status: COMPLETED"                                                                        
+        echo ""                                                                                         
+        echo "Results:"                                                                                 
+        echo "$OUT/03_vuln/"                                                                            
+    } > "$OUT/03_vuln/summary.txt"                                                                      
+                                                                                                        
+    log "MURDERLICENSE completed."                                                                      
+                                                                                                        
+fi                                                                                                      
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Final Summary                                                                                         
+# ------------------------------------------------------------                                          
+                                                                                                        
+log "Mode completed: $MODE"                                                                             
+log "Target: $DOMAIN"                                                                                   
+log "Results: $OUT"                                                                                     
+                                                                                                        
+echo ""                                                                                                 
+echo "=========================================="                                                       
+echo "             JAMESBOND"                                                                           
+echo "=========================================="                                                       
+echo "Mode   : $MODE"                                                                                   
+echo "Target : $DOMAIN"                                                                                 
+echo "Result : $OUT"                                                                                    
+echo "=========================================="                                                       
+echo ""                                                                  
