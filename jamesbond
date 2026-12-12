@@ -1,0 +1,43 @@
+#!/usr/bin/env bash                                                                                     
+                                                                                                        
+# ============================================================                                          
+# JAMESBOND                                                                                             
+# Osmedeus v5 - Semi Automatic Security Assessment                                                      
+#                                                                                                       
+# GOLDENEYE     : Recon                                                                                 
+# GOLDFINGER    : Web Analysis                                                                          
+# MURDERLICENSE : Vulnerability Scan                                                                    
+#                                                                                                       
+# No broad port scanning                                                                                
+# Authorized targets only                                                                               
+# ============================================================                                          
+                                                                                                        
+set -uo pipefail                                                                                        
+                                                                                                        
+VERSION="1.0"                                                                                           
+                                                                                                        
+MODE="${1:-}"                                                                                           
+DOMAIN="${2:-}"                                                                                         
+                                                                                                        
+# ------------------------------------------------------------                                          
+# Help                                                                                                  
+# ------------------------------------------------------------                                          
+                                                                                                        
+show_help() {                                                                                           
+    cat <<'EOF'                                                                                         
+                                                                                                        
+       J A M E S B O N D                                                                                
+    ========================                                                                            
+                                                                                                        
+    Usage:                                                                                              
+                                                                                                        
+      jamesbond goldeneye example.com                                                                   
+      jamesbond goldfinger example.com                                                                  
+      jamesbond murderlicense example.com                                                               
+                                                                                                        
+    Modes:                                                                                              
+                                                                                                        
+      goldeneye      Recon / Subdomain Enumeration                                                      
+      goldfinger     DNS / HTTP / Web Fingerprinting / URLs                                             
+      murderlicense  Nuclei Vulnerability Scan                                                          
+                                                                                                        
